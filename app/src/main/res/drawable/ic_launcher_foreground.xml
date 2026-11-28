@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Wolf-ear silhouette + a small "family" of dots, drawn inside the adaptive-icon safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- head -->
+    <path
+        android:fillColor="#FFE8B04B"
+        android:pathData="M54,38 C64,38 71,45 71,55 C71,65 63,72 54,72 C45,72 37,65 37,55 C37,45 44,38 54,38 Z" />
+    <!-- left ear -->
+    <path
+        android:fillColor="#FFE8B04B"
+        android:pathData="M38,40 L33,24 L47,33 Z" />
+    <!-- right ear -->
+    <path
+        android:fillColor="#FFE8B04B"
+        android:pathData="M70,40 L75,24 L61,33 Z" />
+    <!-- eyes -->
+    <path
+        android:fillColor="#FF12100E"
+        android:pathData="M47,52 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <path
+        android:fillColor="#FF12100E"
+        android:pathData="M61,52 m-3,0 a3,3 0 1,0 6,0 a3,3 0 1,0 -6,0" />
+    <!-- muzzle -->
+    <path
+        android:fillColor="#FF12100E"
+        android:pathData="M54,60 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <!-- pups -->
+    <path
+        android:fillColor="#FF9A9086"
+        android:pathData="M38,80 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <path
+        android:fillColor="#FFEDE7E0"
+        android:pathData="M54,84 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+    <path
+        android:fillColor="#FF9A9086"
+        android:pathData="M70,80 m-4,0 a4,4 0 1,0 8,0 a4,4 0 1,0 -8,0" />
+</vector>
