@@ -33,13 +33,20 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".SessionActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:launchMode="singleTop" />
+
         <service
             android:name=".LaunchService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Runs a local, user-supplied desktop process tree (Wine/Box64) for an emulated PC game." />
+                android:value="Runs a local, user-supplied desktop process tree (Wine/Box64) for an emulated Windows game." />
         </service>
 
     </application>

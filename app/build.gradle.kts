@@ -10,8 +10,8 @@ android {
         applicationId = "io.familytime.launcher"
         minSdk = 26
         // targetSdk is set per flavor below: see the W^X note in docs/RUNTIME_PACK.md.
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
         // The whole point of this app is 64-bit ARM emulation. Never ship other ABIs.
         ndk { abiFilters += listOf("arm64-v8a") }
     }
