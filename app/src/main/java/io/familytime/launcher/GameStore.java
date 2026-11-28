@@ -1,22 +1,17 @@
 package io.familytime.launcher;
 
 import android.content.Context;
-import android.content.SharedPreferences;
 
 import java.io.File;
 import java.util.Locale;
 
-/** Owns where imported game data and launcher state live on disk. */
+/** Filesystem layout for imported games and the emulation working tree. */
 public final class GameStore {
-
-    private static final String PREFS = "launcher";
-    private static final String KEY_GAME_PATH = "game_path";
-    private static final String KEY_GAME_LABEL = "game_label";
 
     private GameStore() {
     }
 
-    /** Prefer external app-specific storage: visible over MTP, no permissions, easy to delete. */
+    /** Imported games live in app-specific external storage: no permissions, visible over MTP. */
     public static File gamesRoot(Context ctx) {
         File base = ctx.getExternalFilesDir(null);
         if (base == null) {
@@ -30,7 +25,7 @@ public final class GameStore {
         return root;
     }
 
-    /** Working dirs for the emulation stack: prefix, runtime logs, dumps. */
+    /** Working tree for the emulation stack: prefix, rootfs, logs, session input journal. */
     public static File workRoot(Context ctx) {
         File root = new File(ctx.getFilesDir(), "work");
         if (!root.exists()) {
@@ -53,45 +48,19 @@ public final class GameStore {
         return new File(logsDir(ctx), "launcher.log");
     }
 
+    /** Creates a fresh, uniquely named folder for an import. Never reuses an existing one. */
     public static File newInstallDir(Context ctx, String hint) {
-        String safe = hint == null ? "game" : hint.toLowerCase(Locale.US)
-                .replaceAll("[^a-z0-9]+", "-")
-                .replaceAll("(^-|-$)", "");
-        if (safe.isEmpty()) {
-            safe = "game";
-        }
-        File dir = new File(gamesRoot(ctx), safe);
-        if (dir.exists()) {
-            // Reinstall path: replace, don't merge stale files.
-            deleteRecursive(dir);
+        String slug = GameLibrary.slugify(hint);
+        File root = gamesRoot(ctx);
+        File dir = new File(root, slug);
+        int n = 2;
+        while (dir.exists()) {
+            dir = new File(root, slug + "-" + n);
+            n++;
         }
         //noinspection ResultOfMethodCallIgnored
         dir.mkdirs();
         return dir;
-    }
-
-    public static void setCurrentGame(Context ctx, File dir, String label) {
-        prefs(ctx).edit()
-                .putString(KEY_GAME_PATH, dir == null ? null : dir.getAbsolutePath())
-                .putString(KEY_GAME_LABEL, label)
-                .apply();
-    }
-
-    public static File currentGame(Context ctx) {
-        String p = prefs(ctx).getString(KEY_GAME_PATH, null);
-        if (p == null) {
-            return null;
-        }
-        File f = new File(p);
-        return f.isDirectory() ? f : null;
-    }
-
-    public static String currentLabel(Context ctx) {
-        return prefs(ctx).getString(KEY_GAME_LABEL, null);
-    }
-
-    private static SharedPreferences prefs(Context ctx) {
-        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     public static void deleteRecursive(File f) {
@@ -123,5 +92,9 @@ public final class GameStore {
             }
         }
         return total;
+    }
+
+    public static String label(String name) {
+        return name == null ? "game" : name.toLowerCase(Locale.US);
     }
 }
