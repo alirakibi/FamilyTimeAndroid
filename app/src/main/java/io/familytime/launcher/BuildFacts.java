@@ -2,19 +2,24 @@ package io.familytime.launcher;
 
 import java.io.File;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 
-/** Result of inspecting a PC game folder (or zip) for the facts the launcher cares about. */
+/**
+ * Facts gathered from a game folder. Everything here is derived from the user's files at runtime —
+ * no game name, executable name or engine version is assumed anywhere.
+ */
 public final class BuildFacts {
 
-    public String source = "none";        // "directory" | "zip" | "none"
+    public String source = "none";        // "directory" | "zip"
     public File root;                     // null when scanned from a zip
-    public String exeName;                // best candidate executable
-    public String dataDirName;            // e.g. "FamilyTime_Data"
-    public String productDirectory;       // e.g. the top-level folder inside a zip
-    public String unityVersion;           // e.g. "6000.0.32f1" or null
+    public String exeRel;                 // executable path relative to the root, forward slashes
+    public String exeName;                // basename of exeRel
+    public String dataDirName;            // e.g. "<Exe>_Data"
+    public String unityVersion;
     public int fileCount;
     public long totalBytes;
+
     public boolean hasExe;
     public boolean hasUnityPlayer;
     public boolean hasMonoBleedingEdge;
@@ -24,15 +29,15 @@ public final class BuildFacts {
     public boolean hasDx12Folder;
     public boolean computeHint;
     public String computeEvidence;
-    public final List<String> largeAssets = new ArrayList<>();
+
+    /** Every candidate executable seen, relative path -> size. */
+    public final LinkedHashMap<String, Long> exes = new LinkedHashMap<>();
+    /** Every directory seen (relative, trailing slash), used to match "<Exe>_Data". */
+    public final java.util.HashSet<String> dirs = new java.util.HashSet<>();
     public final List<String> notes = new ArrayList<>();
 
     public boolean looksLikeUnity() {
         return hasUnityPlayer && dataDirName != null;
-    }
-
-    public boolean scriptingBackendMono() {
-        return hasMonoBleedingEdge && !hasIl2Cpp;
     }
 
     public String scriptingBackend() {
@@ -45,20 +50,20 @@ public final class BuildFacts {
         return "unknown";
     }
 
-    /** One-line headline used in the UI / reports. */
     public String headline() {
-        if (!hasExe && !looksLikeUnity()) {
-            return "No Windows game detected";
+        if (exeRel == null) {
+            return "No executable found";
         }
-        StringBuilder sb = new StringBuilder();
-        sb.append(exeName == null ? "(no .exe yet)" : exeName);
+        StringBuilder sb = new StringBuilder(exeName == null ? exeRel : exeName);
         if (looksLikeUnity()) {
             sb.append("  ·  Unity");
             if (unityVersion != null) {
                 sb.append(' ').append(unityVersion);
             }
+        } else if (hasUnityPlayer) {
+            sb.append("  ·  Unity player, data folder not found");
         } else {
-            sb.append("  ·  not a recognised Unity layout");
+            sb.append("  ·  native Windows executable");
         }
         return sb.toString();
     }
@@ -66,16 +71,21 @@ public final class BuildFacts {
     public List<String> toLines() {
         List<String> out = new ArrayList<>();
         out.add("Source: " + source + (root == null ? "" : " (" + root.getAbsolutePath() + ")"));
-        out.add("Executable: " + (exeName == null ? "—" : exeName));
+        out.add("Executable: " + (exeRel == null ? "—" : exeRel));
         out.add("Data folder: " + (dataDirName == null ? "—" : dataDirName));
-        out.add("Unity: " + (unityVersion == null ? "not detected" : unityVersion)
-                + "  ·  backend: " + scriptingBackend());
+        out.add("Engine: " + (looksLikeUnity()
+                ? "Unity " + (unityVersion == null ? "(version unknown)" : unityVersion)
+                : (hasUnityPlayer ? "Unity player (incomplete)" : "non-Unity")));
+        out.add("Scripting: " + scriptingBackend());
         out.add("UnityPlayer.dll: " + yesNo(hasUnityPlayer)
                 + "  ·  MonoBleedingEdge: " + yesNo(hasMonoBleedingEdge)
                 + "  ·  GameAssembly.dll: " + yesNo(hasIl2Cpp));
         out.add("API builds present: " + (hasDx11Folder ? "DX11 " : "") + (hasDx12Folder ? "DX12" : "")
                 + ((!hasDx11Folder && !hasDx12Folder) ? "single build (no DX split folders)" : ""));
         out.add("Files: " + fileCount + "  ·  payload: " + humanBytes(totalBytes));
+        if (exes.size() > 1) {
+            out.add("Other executables: " + (exes.size() - 1));
+        }
         if (computeHint) {
             out.add("GPU compute: likely required — " + computeEvidence);
         }
@@ -85,7 +95,7 @@ public final class BuildFacts {
         return out;
     }
 
-    static String humanBytes(long b) {
+    public static String humanBytes(long b) {
         if (b <= 0) {
             return "0 B";
         }

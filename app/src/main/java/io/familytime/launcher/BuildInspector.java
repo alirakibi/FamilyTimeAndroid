@@ -13,18 +13,18 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 /**
- * Static inspection of an imported PC build. Works on an extracted directory (post-install) or
- * directly on a .zip stream (pre-install), so the user can be told whether a payload is worth
- * copying to the phone before spending 800 MB of storage on it.
+ * Static inspection of an arbitrary Windows game folder or archive.
  *
- * Deliberately heuristic: it reports what it found and how sure it is, and never pretends to be
- * a disassembler.
+ * Game-agnostic: no executable name is expected. The launcher picks a plausible entry point from
+ * whatever the user supplied, preferring a Unity-style "<Exe>" + "<Exe>_Data" pairing and falling
+ * back to the largest non-installer executable.
  */
 public final class BuildInspector {
 
@@ -32,13 +32,19 @@ public final class BuildInspector {
         void onProgress(String message);
     }
 
-    /** Runtime payload cap for one zip entry we are willing to read into memory for version sniffing. */
     private static final int MAX_VERSION_SNIFF = 8 * 1024 * 1024;
-    /** Bound on how much asset data we stream through the compute-shader heuristic. */
     private static final long MAX_TOKEN_SCAN_BYTES = 24L * 1024 * 1024;
 
+    /** Matches both 2021.3.18f1 and 6000.0.32f1 style versions. */
     private static final Pattern UNITY_VERSION =
             Pattern.compile("(\\d{4,5}\\.\\d+\\.\\d+[abfp]\\d+)");
+
+    /** Files that are never the game: installers, redistributables, crash handlers. */
+    private static final String[] EXE_DENY = {
+            "unins", "uninst", "setup", "install", "vcredist", "vc_redist", "dxsetup",
+            "dxwebsetup", "crashhandler", "unitycrashhandler", "eossdk", "launcher_installer",
+            "updater", "reporthelper", "createdump"
+    };
 
     private BuildInspector() {
     }
@@ -53,15 +59,13 @@ public final class BuildInspector {
             f.notes.add("Path is not a directory.");
             return f;
         }
-
         List<File> assets = new ArrayList<>();
-        walk(root, root, f, assets, 0, p);
+        walk(root, root, f, assets, 0);
         finish(f, assets, p);
         return f;
     }
 
-    private static void walk(File root, File dir, BuildFacts f, List<File> assets,
-                             int depth, Progress p) {
+    private static void walk(File root, File dir, BuildFacts f, List<File> assets, int depth) {
         File[] children = dir.listFiles();
         if (children == null) {
             return;
@@ -72,7 +76,7 @@ public final class BuildInspector {
                 f.fileCount++;
                 acceptPath(rel + "/", 0, f);
                 if (depth < 5) {
-                    walk(root, c, f, assets, depth + 1, p);
+                    walk(root, c, f, assets, depth + 1);
                 }
             } else {
                 f.fileCount++;
@@ -92,11 +96,11 @@ public final class BuildInspector {
         f.source = "zip";
 
         String sniffedVersion = null;
-        List<String> tokensToScan = new ArrayList<>();
+        List<String> assetNames = new ArrayList<>();
 
         try (InputStream raw = ctx.getContentResolver().openInputStream(uri)) {
             if (raw == null) {
-                throw new IOException("Could not open the selected file.");
+                throw new IOException("Could not open the selected archive.");
             }
             ZipInputStream zin = new ZipInputStream(new BufferedInputStream(raw, 1 << 16));
             ZipEntry e;
@@ -107,21 +111,21 @@ public final class BuildInspector {
                 }
                 f.fileCount++;
                 if (!e.isDirectory()) {
-                    f.totalBytes += Math.max(e.getSize(), 0);
+                    long size = Math.max(e.getSize(), 0);
+                    f.totalBytes += size;
                 }
-                boolean asset = acceptPath(name, e.getSize(), f);
+                boolean asset = acceptPath(name, Math.max(e.getSize(), 0), f);
 
-                // Read globalgamemanagers (and boot.config) so the zip path gets a real version too.
                 String lower = name.toLowerCase(Locale.US);
                 if (lower.endsWith("globalgamemanagers") || lower.endsWith("boot.config")) {
                     byte[] data = readCapped(zin, MAX_VERSION_SNIFF);
                     if (sniffedVersion == null) {
                         sniffedVersion = findUnityVersion(data);
                     }
-                } else if (asset && tokensToScan.size() < 3
+                } else if (asset && assetNames.size() < 3
                         && (lower.endsWith(".assets") || lower.endsWith(".unity3d")
                         || lower.endsWith(".bundle"))) {
-                    tokensToScan.add(name);
+                    assetNames.add(name);
                 }
             }
         }
@@ -129,13 +133,10 @@ public final class BuildInspector {
         if (sniffedVersion != null) {
             f.unityVersion = sniffedVersion;
         }
-
-        // Content heuristic cannot re-open entries after the stream is consumed; for zip payloads we
-        // fall back to a name-based hint and say so.
-        if (!tokensToScan.isEmpty()) {
+        if (!assetNames.isEmpty()) {
             f.computeHint = true;
-            f.computeEvidence = "asset bundles present (" + tokensToScan.get(0)
-                    + ") — compute usage not verifiable from the zip; verify after install";
+            f.computeEvidence = "asset bundles present (" + assetNames.get(0)
+                    + ") — compute usage not verifiable before extraction";
         }
         finish(f, new ArrayList<>(), p);
         return f;
@@ -144,16 +145,20 @@ public final class BuildInspector {
     // ---------------------------------------------------------------- shared
 
     private static void finish(BuildFacts f, List<File> assets, Progress p) {
+        chooseExecutable(f);
+
         if (f.hasDx11Folder && f.hasDx12Folder) {
-            f.notes.add("Both DX11 and DX12 builds are present — prefer the DX11 folder for "
-                    + "DXVK, the DX12 folder only with VKD3D-Proton.");
+            f.notes.add("Both DX11 and DX12 builds present — the DX11 one is the realistic path.");
         } else if (f.hasDx12Folder && !f.hasDx11Folder) {
-            f.notes.add("Only a DX12 build was found: the emulation layer then has no DXVK fallback.");
+            f.notes.add("Only a DX12 build was found: no D3D11 fallback for the translation layer.");
         }
         if (f.hasIl2Cpp) {
-            f.notes.add("IL2CPP backend: BepInEx 5 (Mono) plugins will not load.");
+            f.notes.add("IL2CPP backend: Mono-targeting mod loaders will not attach.");
         }
-
+        if (f.exeRel != null && f.dataDirName == null && f.hasUnityPlayer) {
+            f.notes.add("UnityPlayer.dll is present but the matching <Exe>_Data folder is not, so "
+                    + "the executable cannot start on its own.");
+        }
         if (assets.isEmpty()) {
             return;
         }
@@ -174,9 +179,61 @@ public final class BuildInspector {
                 break;
             }
         }
-        if (!f.computeHint) {
-            f.computeEvidence = null;
+    }
+
+    /**
+     * Picks the entry point the user most likely means:
+     *  1. an executable that has a sibling "<name>_Data" directory (Unity player layout),
+     *  2. otherwise the largest executable that is not an installer/redistributable.
+     */
+    private static void chooseExecutable(BuildFacts f) {
+        String best = null;
+        long bestScore = Long.MIN_VALUE;
+        for (Map.Entry<String, Long> e : f.exes.entrySet()) {
+            String rel = e.getKey();
+            long size = e.getValue() == null ? 0 : e.getValue();
+            String name = rel.substring(rel.lastIndexOf('/') + 1).toLowerCase(Locale.US);
+            if (isDenied(name)) {
+                continue;
+            }
+            String base = name;
+            int dot = base.lastIndexOf('.');
+            if (dot > 0) {
+                base = base.substring(0, dot);
+            }
+            String parent = rel.contains("/") ? rel.substring(0, rel.lastIndexOf('/') + 1) : "";
+            boolean unityPair = f.dirs.contains(parent + base + "_data/");
+            // Unity pairing dominates; size breaks ties (the player stub dwarfs helpers).
+            long score = (unityPair ? 1_000_000_000_000L : 0) + size;
+            if (score > bestScore) {
+                bestScore = score;
+                best = rel;
+            }
         }
+        if (best != null) {
+            f.exeRel = best;
+            f.exeName = best.substring(best.lastIndexOf('/') + 1);
+            f.hasExe = true;
+            String base = f.exeName;
+            int dot = base.lastIndexOf('.');
+            if (dot > 0) {
+                base = base.substring(0, dot);
+            }
+            String parent = best.contains("/") ? best.substring(0, best.lastIndexOf('/') + 1) : "";
+            if (f.dirs.contains(parent + base.toLowerCase(Locale.US) + "_data/")
+                    || f.dirs.contains(parent + base + "_Data/")) {
+                f.dataDirName = base + "_Data";
+            }
+        }
+    }
+
+    private static boolean isDenied(String lowerName) {
+        for (String bad : EXE_DENY) {
+            if (lowerName.contains(bad)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -186,41 +243,27 @@ public final class BuildInspector {
         String path = rawPath.replace('\\', '/');
         String lower = path.toLowerCase(Locale.US);
 
-        if (lower.endsWith(".exe")) {
-            f.hasExe = true;
-            String name = path.substring(path.lastIndexOf('/') + 1);
-            String nameLower = name.toLowerCase(Locale.US);
-            if (f.exeName == null
-                    || nameLower.contains("familytime")
-                    || nameLower.contains("familitime")
-                    || (!f.exeName.toLowerCase(Locale.US).contains("family")
-                    && !nameLower.contains("unitycrash")
-                    && !nameLower.contains("unity")) ) {
-                if (!nameLower.contains("unitycrash")) {
-                    f.exeName = name;
-                }
+        if (lower.endsWith("/")) {
+            f.dirs.add(lower);
+            if (lower.contains("monobleedingedge/")) {
+                f.hasMonoBleedingEdge = true;
             }
+            if (lower.startsWith("dx11/") || lower.contains("/dx11/")) {
+                f.hasDx11Folder = true;
+            }
+            if (lower.startsWith("dx12/") || lower.contains("/dx12/")) {
+                f.hasDx12Folder = true;
+            }
+        } else if (lower.endsWith(".exe")) {
+            f.exes.put(path, size);
         } else if (lower.endsWith("unityplayer.dll")) {
             f.hasUnityPlayer = true;
         } else if (lower.endsWith("gameassembly.dll")) {
             f.hasIl2Cpp = true;
-        } else if (lower.endsWith("unitycrashhandler64.exe")
-                || lower.endsWith("unitycrashhandler32.exe")) {
+        } else if (lower.contains("unitycrashhandler")) {
             f.hasCrashHandler = true;
-        } else if (lower.endsWith("monobleedingedge/") || lower.contains("monobleedingedge/")) {
+        } else if (lower.contains("monobleedingedge/")) {
             f.hasMonoBleedingEdge = true;
-        } else if (lower.startsWith("dx11/") || lower.contains("/dx11/") || lower.equals("dx11/")) {
-            f.hasDx11Folder = true;
-        } else if (lower.startsWith("dx12/") || lower.contains("/dx12/") || lower.equals("dx12/")) {
-            f.hasDx12Folder = true;
-        }
-
-        // <Product>_Data folder
-        int dataIdx = lower.indexOf("_data/");
-        if (dataIdx > 0 && f.dataDirName == null) {
-            String prefix = path.substring(0, dataIdx);          // e.g. "sub/FamilyTime"
-            int slash = prefix.lastIndexOf('/');
-            f.dataDirName = (slash >= 0 ? prefix.substring(slash + 1) : prefix) + "_Data";
         }
 
         boolean asset = lower.endsWith(".assets")
@@ -228,9 +271,6 @@ public final class BuildInspector {
                 || lower.endsWith(".bundle")
                 || lower.endsWith(".ress")
                 || lower.endsWith(".resource");
-        if (asset && size > 0) {
-            f.largeAssets.add(path);
-        }
         return asset;
     }
 
@@ -242,10 +282,6 @@ public final class BuildInspector {
         }
     }
 
-    /**
-     * Streams a file looking for ASCII markers that indicate GPU compute work or the specific
-     * float render-target format the known Family Time build depends on.
-     */
     private static ScanHit scanForTokens(File file, long limit) {
         String[] tokens = {"ComputeShader", "B10G11R11", "UnityComputeShader"};
         byte[][] needles = new byte[tokens.length][];
@@ -309,7 +345,6 @@ public final class BuildInspector {
         return out.toByteArray();
     }
 
-    /** Finds the Unity editor version string in a globalgamemanagers/boot.config blob. */
     static String findUnityVersion(byte[] data) {
         if (data == null || data.length == 0) {
             return null;
