@@ -29,10 +29,24 @@ jobs:
             ~/.gradle/wrapper
           key: gradle-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
 
+      - name: Unit tests (JVM, no device)
+        run: ./gradlew --no-daemon test
+
+      - name: Lint
+        run: ./gradlew --no-daemon lint
+
       - name: Assemble both flavors
-        run: |
-          chmod +x gradlew
-          ./gradlew --no-daemon assembleDebug
+        run: ./gradlew --no-daemon assembleDebug
+
+      - name: Upload test + lint reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: |
+            app/build/reports/tests/**
+            app/build/reports/lint-results-*.txt
+          if-no-files-found: ignore
 
       - name: Verify the APKs
         run: |
