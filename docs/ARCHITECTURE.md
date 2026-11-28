@@ -112,3 +112,21 @@ Fail loudly, early, and with a cause — and never pretend a session is running 
 - **No fork of an existing container runtime yet.** `RuntimePack` + `LaunchProfile` are the seam: a
   Winlator/Mobox-style runtime can be dropped in later without touching the hub, the inspector or
   the rules.
+
+## 8. Verification
+
+| Layer | Check | Command |
+|---|---|---|
+| Decision logic | entry-point scoring, verdict matrix, slugify, argv splitting | `./gradlew test` |
+| Resource/manifest health | zero lint errors (i18n/touch audits are disabled on purpose: the UI is programmatic, English-only) | `./gradlew lint` |
+| Packaging | both flavors assemble, `targetSdk` per flavor survives | `./gradlew assembleDebug` + `aapt2 dump badging` in `ci/android.yml` |
+| Inspector parity | host tool agrees with the on-device inspector | `python3 tools/inspect_build.py <folder>` |
+
+Tests live in `app/src/test` and deliberately touch no framework API, so the whole suite runs on a
+plain JVM. Where production code needed a seam for that (`DeviceProfile()` constructor,
+`BuildInspector.chooseExecutable`, `RuntimePack.empty()`), the seam is package-private and documented
+in place rather than widened.
+
+`DeviceProfile.isArm64()` reads the recorded `abiList` and only falls back to the
+`Build.SUPPORTED_ABIS` static when it is unset — the static is null off-device, which previously made
+the verdict matrix untestable.

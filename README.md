@@ -133,6 +133,21 @@ app data no execute permission — so a rootfs under `files/` is inert. Termux a
 
 Install: `adb install -r app/build/outputs/apk/legacy/debug/app-legacy-debug.apk`
 
+### Verifying a build without a phone
+
+```bash
+./gradlew test    # 18 JVM tests over the launch/decision logic (no device, no emulator)
+./gradlew lint    # must stay at zero errors; CI runs both before assembling
+python3 tools/inspect_build.py /path/to/GameFolder   # host twin of the on-device inspector
+```
+
+The unit tests cover the things that decide *what* gets launched and *whether* it may launch:
+`BuildInspector.chooseExecutable` (Unity pairing, installer deny-list, nested paths, nothing-found),
+the `CompatEngine` verdict matrix (Mali block, Vulkan floor, DX12-only → VKD3D, missing runtime pack,
+incomplete Unity layout), `GameLibrary.slugify`, `LaunchProfile` argument splitting and mode
+resolution, and `BuildFacts.humanBytes`. They are plain JUnit 4 with no AndroidX and no Robolectric,
+so `gradle test` finishes in seconds.
+
 ---
 
 ## Usage flow
