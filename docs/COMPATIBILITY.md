@@ -1,6 +1,11 @@
-# Compatibility analysis — Family Time on a Redmi Note 14 Pro (Helio G100-Ultra)
+# Compatibility analysis — the device side of the layer
 
-Everything below is derived from (a) the public facts about the PC build, documented in
+This document is about the **device**, not about one game: what an Android phone must provide for
+the Wine/Box64/DXVK stack to work at all, and where a mid-range Mali phone falls short. The target
+title from the project's origin, *Family Time*, is used as the worked example because its reported
+failure modes are unusually well documented.
+
+Everything below is derived from (a) the public facts about the worked example's PC build, in
 [`BASELINE.md`](BASELINE.md), and (b) the known properties of the Android x86-on-ARM stack.
 Figures marked **(verify)** should be confirmed by the numbers the app prints on the device.
 
@@ -20,7 +25,7 @@ Figures marked **(verify)** should be confirmed by the numbers the app prints on
 | Page size | 4 KB or 16 KB depending on the shipped kernel — **(verify on the Device card)** |
 | Display | 1080×2400 → will need ~720p class render target to have any chance |
 
-### Guest: the Family Time PC build
+### Guest: the worked example (a Unity/D3D Windows build)
 
 | Property | Value |
 |---|---|
