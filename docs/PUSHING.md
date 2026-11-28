@@ -86,11 +86,20 @@ python3 tools/inspect_build.py some-build.zip    # exit 0 == recognised Unity la
 
 ## CI
 
-`.github/workflows/android.yml` builds both flavors on every push to `main`, verifies the
-package/minSdk/targetSdk of each APK, runs the host-side inspector self-test, and uploads the
-APKs as artifacts.
+The workflow is versioned at [`ci/android.yml`](../ci/android.yml). It builds both flavors,
+asserts the flavor split (`shell`=35, `legacy`=28) survived, self-tests
+`tools/inspect_build.py` against synthetic payloads, and uploads the APKs.
 
-Note: a **fine-grained token needs the `Workflows` permission** to create or update a file under
-`.github/workflows/`. If a push is rejected with *"refusing to allow a Personal Access Token to
-create or update workflow"*, either add that permission to the token or commit the workflow
-through the GitHub web editor once.
+It is **not** at `.github/workflows/android.yml` because GitHub rejects any push that creates a file
+under that path unless the credential carries the **Workflows** permission, and the fine-grained
+token used here is scoped to *Contents* only. To activate, in one commit:
+
+```bash
+# after adding "Workflows: Read and write" to the token (or using one that has it)
+git mv ci/android.yml .github/workflows/android.yml
+git commit -m "ci: activate the Android build workflow"
+git push
+```
+
+Or create the file in the GitHub web editor and paste its contents — the web UI is not subject to
+the token restriction.
