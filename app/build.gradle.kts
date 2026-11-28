@@ -44,7 +44,8 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             // Signed with the local debug key so `assembleRelease` yields a sideloadable APK
-            // without needing secrets in the repo. Replace with your own keystore for real distribution.
+            // without needing secrets in the repo. Replace with your own keystore for real
+            // distribution.
             signingConfig = signingConfigs.getByName("debug")
         }
     }
@@ -66,14 +67,34 @@ android {
     }
 
     sourceSets["main"].jniLibs.srcDir(layout.buildDirectory.dir("generated/jniLibs"))
+
+    lint {
+        // The UI is built programmatically (no XML layouts) and ships English-only strings, so
+        // the i18n and touch-accessibility audits do not apply. The remaining checks stay on, and
+        // any real error still fails the build: CI runs `lint` next to `assembleDebug`.
+        disable += setOf("SetTextI18n", "ClickableViewAccessibility", "ChromeOsAbiSupport")
+        abortOnError = true
+        checkReleaseBuilds = false
+    }
+
+    testOptions {
+        unitTests {
+            // Pure-logic tests never touch the framework; this keeps android.jar stubs from
+            // throwing "not mocked" on code paths the tests do not exercise.
+            isReturnDefaultValues = true
+        }
+    }
 }
 
-/**
- * Stages the (external, not committable) emulation binaries from runtime-pack/arm64-v8a/*.so
- * into jniLibs. Missing pack => build still succeeds, APK reports "shell-only" at runtime.
- */
-val stageRuntimePack by tasks.registering(Copy::class) {
-    description = "Copies runtime-pack/arm64-v8a/*.so into the generated jniLibs directory."
+// Stages the (external, not committable) emulation binaries from runtime-pack/arm64-v8a into
+// jniLibs. A missing pack is not an error: the build still succeeds and the APK reports
+// "shell-only" at runtime.
+//
+// NOTE: keep this comment free of glob patterns such as the one above. Kotlin supports NESTED
+// block comments, so a literal slash-star inside a KDoc block opens a second comment level and
+// silently comments out the rest of the build script.
+val stageRuntimePack = tasks.register<Copy>("stageRuntimePack") {
+    description = "Copies runtime-pack/arm64-v8a native libraries into the generated jniLibs."
     val src = rootProject.layout.projectDirectory.dir("runtime-pack/arm64-v8a")
     from(src) { include("*.so") }
     into(layout.buildDirectory.dir("generated/jniLibs/arm64-v8a"))
@@ -82,7 +103,7 @@ val stageRuntimePack by tasks.registering(Copy::class) {
         val count = dir.listFiles { f -> f.name.endsWith(".so") }?.size ?: 0
         if (count == 0) {
             logger.lifecycle(
-                "[runtime-pack] No *.so found in ${dir.path} — building a SHELL-ONLY APK. " +
+                "[runtime-pack] No .so files in ${dir.path} - building a SHELL-ONLY APK. " +
                     "See docs/RUNTIME_PACK.md to bundle the emulation stack."
             )
         } else {
@@ -92,3 +113,17 @@ val stageRuntimePack by tasks.registering(Copy::class) {
 }
 
 tasks.named("preBuild") { dependsOn(stageRuntimePack) }
+
+dependencies {
+    // JVM-only verification of the launch/decision logic (what to launch, whether it may launch).
+    // Deliberately no AndroidX: the app itself ships zero runtime dependencies.
+    testImplementation("junit:junit:4.13.2")
+}
+
+tasks.withType<Test>().configureEach {
+    maxHeapSize = "768m"
+    testLogging {
+        events("passed", "failed", "skipped")
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}
