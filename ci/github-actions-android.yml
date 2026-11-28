@@ -1,0 +1,75 @@
+name: build-apk
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Gradle cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle.kts', 'gradle/wrapper/gradle-wrapper.properties') }}
+
+      - name: Assemble both flavors
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Sanity-check the APKs
+        run: |
+          set -euo pipefail
+          for f in app/build/outputs/apk/*/debug/*.apk; do
+            echo "== $f"
+            ls -l "$f"
+            "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"/aapt2 dump badging "$f" \
+              | grep -E "^(package|sdkVersion|targetSdkVersion)"
+          done
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: family-time-launcher-apks
+          path: app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+      - name: Host-side inspector self-test
+        run: |
+          set -euo pipefail
+          # Build a synthetic Unity-shaped payload and confirm the inspector recognises it.
+          python3 - <<'PY'
+          import os, zipfile
+          os.makedirs("fake/FamilyTime_Data", exist_ok=True)
+          os.makedirs("fake/MonoBleedingEdge/Mono", exist_ok=True)
+          open("fake/FamilyTime.exe","wb").write(b"MZ"+b"\0"*4096)
+          open("fake/UnityPlayer.dll","wb").write(b"MZ")
+          open("fake/MonoBleedingEdge/Mono/mono-2.0-bdwgc.dll","wb").write(b"\0"*16)
+          open("fake/FamilyTime_Data/globalgamemanagers","wb").write(b"m_EditorVersion\0 6000.0.32f1 \0")
+          open("fake/FamilyTime_Data/sharedassets0.assets","wb").write(b"\0ComputeShader\0")
+          with zipfile.ZipFile("fake.zip","w") as z:
+              for root,_,files in os.walk("fake"):
+                  for f in files:
+                      p=os.path.join(root,f); z.write(p, p)
+          PY
+          python3 tools/inspect_build.py fake.zip | tee /tmp/inspect.txt
+          grep -q "RECOGNISED Unity player layout" /tmp/inspect.txt
+          grep -q "6000.0.32f1" /tmp/inspect.txt
+          grep -q "compute hint  : YES" /tmp/inspect.txt

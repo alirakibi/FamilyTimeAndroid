@@ -81,3 +81,29 @@ Useful local check before pushing:
 ./gradlew assembleDebug
 python3 tools/inspect_build.py some-build.zip    # exit 0 == recognised Unity layout
 ```
+
+
+---
+
+## Activating CI
+
+`.github/workflows/android.yml` is **not** in the tree. GitHub refuses any push that creates or
+updates a file under `.github/workflows/` unless the push credential carries the **Workflows**
+permission, and the fine-grained token used for the initial push was scoped to *Contents* only.
+
+The workflow is therefore versioned at [`ci/github-actions-android.yml`](../ci/github-actions-android.yml)
+— identical content, just outside the reserved path. To activate it:
+
+1. Edit the fine-grained token → *Repository permissions → **Workflows: Read and write*** (or create
+   a new token with that plus *Contents: Read and write*).
+2. Then:
+
+   ```bash
+   mkdir -p .github/workflows
+   git mv ci/github-actions-android.yml .github/workflows/android.yml
+   git commit -m "ci: activate the Android build workflow"
+   git push
+   ```
+   or simply use GitHub's web editor to create `.github/workflows/android.yml` and paste the file in.
+
+Until then, build locally with `./gradlew assembleDebug` — same commands the workflow runs.
