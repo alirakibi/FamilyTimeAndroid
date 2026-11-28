@@ -106,6 +106,9 @@ public final class BuildFacts {
             v /= 1024;
             u++;
         }
+        if (u == 0) {
+            return b + " B";
+        }
         return String.format(java.util.Locale.US, "%.1f %s", v, units[u]);
     }
 

@@ -35,7 +35,7 @@ public final class DeviceProfile {
     /** Full GPU identity string, lower-cased, for the compatibility rules. */
     public String gpuKey = "";
 
-    private DeviceProfile() {
+    DeviceProfile() {
     }
 
     public static DeviceProfile collect(Context ctx) {
@@ -109,8 +109,19 @@ public final class DeviceProfile {
     }
 
     public boolean isArm64() {
-        for (String abi : Build.SUPPORTED_ABIS) {
-            if ("arm64-v8a".equals(abi)) {
+        // Prefer the recorded ABI list: it is filled from Build.SUPPORTED_ABIS on device and can
+        // be set explicitly elsewhere (JVM verification, log replay), where the framework static
+        // is unavailable.
+        String abis = abiList;
+        if (abis == null || abis.isEmpty() || "?".equals(abis)) {
+            String[] supported = Build.SUPPORTED_ABIS;
+            if (supported == null) {
+                return false;
+            }
+            abis = String.join(",", supported);
+        }
+        for (String abi : abis.split(",")) {
+            if ("arm64-v8a".equals(abi.trim())) {
                 return true;
             }
         }

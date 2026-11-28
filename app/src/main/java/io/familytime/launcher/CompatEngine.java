@@ -215,9 +215,12 @@ public final class CompatEngine {
                     "No Mono assemblies to hook, so Mono-targeting mod loaders will not attach."));
         }
         if (f.hasDx12Folder && !f.hasDx11Folder) {
-            r.checks.add(new Check(Level.BLOCK, "DX12-only payload",
-                    "Only a Direct3D 12 build is present. On Android that means VKD3D-Proton, which "
-                            + "in practice needs Turnip (Adreno)."));
+            // Warn, not block: chooseMode() then routes the launch through VKD3D-Proton. Blocking
+            // here would make the VKD3D path unreachable and would refuse a DX12-only title even
+            // on the Adreno/Turnip combination that can actually run it.
+            r.checks.add(new Check(Level.WARN, "DX12-only payload",
+                    "Only a Direct3D 12 build is present, so the launch will target VKD3D-Proton, "
+                            + "which in practice needs Turnip (Adreno)."));
         }
         if (f.computeHint) {
             r.checks.add(new Check(Level.WARN, "Compute-shader dependent build",
