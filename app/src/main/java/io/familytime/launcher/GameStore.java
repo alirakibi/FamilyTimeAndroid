@@ -3,7 +3,6 @@ package io.familytime.launcher;
 import android.content.Context;
 
 import java.io.File;
-import java.util.Locale;
 
 /** Filesystem layout for imported games and the emulation working tree. */
 public final class GameStore {
@@ -92,9 +91,5 @@ public final class GameStore {
             }
         }
         return total;
-    }
-
-    public static String label(String name) {
-        return name == null ? "game" : name.toLowerCase(Locale.US);
     }
 }

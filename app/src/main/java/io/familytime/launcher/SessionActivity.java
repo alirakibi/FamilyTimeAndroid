@@ -56,7 +56,14 @@ public final class SessionActivity extends Activity implements SessionBus.Listen
         setContentView(buildUi());
 
         game = resolveGame();
-        titleView.setText(game == null ? SessionBus.gameLabel() : game.label);
+        // When a session is already running its label wins: the log below belongs to it.
+        String header = LaunchService.isRunning() && !SessionBus.gameLabel().isEmpty()
+                ? SessionBus.gameLabel()
+                : (game == null ? SessionBus.gameLabel() : game.label);
+        titleView.setText(header);
+        if (game != null) {
+            exeView.setText(game.exeName());
+        }
 
         logView.setText(SessionBus.tail());
         SessionBus.addListener(this);
@@ -87,6 +94,8 @@ public final class SessionActivity extends Activity implements SessionBus.Listen
         ticker.removeCallbacks(tick);
         super.onDestroy();
     }
+
+    private TextView exeView;
 
     private GameEntry resolveGame() {
         String id = getIntent().getStringExtra(EXTRA_GAME_ID);
@@ -173,11 +182,11 @@ public final class SessionActivity extends Activity implements SessionBus.Listen
         strip.addView(elapsedView, new LinearLayout.LayoutParams(
                 0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        TextView gamePath = new TextView(this);
-        gamePath.setText(game == null ? "" : game.exeName());
-        gamePath.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-        gamePath.setTextColor(getColor(R.color.text_muted));
-        strip.addView(gamePath);
+        exeView = new TextView(this);
+        exeView.setText("");
+        exeView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        exeView.setTextColor(getColor(R.color.text_muted));
+        strip.addView(exeView);
 
         // "Display" area
         LinearLayout display = new LinearLayout(this);

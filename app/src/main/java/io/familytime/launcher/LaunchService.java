@@ -7,7 +7,6 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.os.Build;
 import android.os.IBinder;
 import android.os.PowerManager;
 
@@ -33,6 +32,7 @@ public final class LaunchService extends Service {
     private static final int NOTIF_ID = 42;
 
     private static volatile boolean running;
+    private static volatile boolean starting;
 
     private volatile Process process;
     private PowerManager.WakeLock wakeLock;
@@ -46,11 +46,7 @@ public final class LaunchService extends Service {
         Intent i = new Intent(ctx, LaunchService.class);
         i.setAction(ACTION_START);
         i.putExtra(EXTRA_GAME_ID, gameId);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            ctx.startForegroundService(i);
-        } else {
-            ctx.startService(i);
-        }
+        ctx.startForegroundService(i);   // minSdk 26: the O-only API is always available
     }
 
     public static void stop(Context ctx) {
@@ -74,6 +70,13 @@ public final class LaunchService extends Service {
             stopSession();
             return START_NOT_STICKY;
         }
+        // A second launch tap while the first is still resolving would otherwise start a second
+        // process tree against the same prefix. Ignore it.
+        if (running || starting) {
+            LogSink.i("run", "ignoring duplicate start request");
+            return START_NOT_STICKY;
+        }
+        starting = true;
 
         createChannel();
         startForeground(NOTIF_ID, notification("Preparing session…"));
@@ -155,6 +158,7 @@ public final class LaunchService extends Service {
             }
             int code = process.waitFor();
             log("process exited with " + code);
+            starting = false;
             SessionBus.setState(code == 0 ? SessionBus.State.EXITED : SessionBus.State.ERROR,
                     "exit code " + code);
             updateNotification(code == 0 ? "Session ended" : "Session ended (exit " + code + ")");
@@ -167,6 +171,7 @@ public final class LaunchService extends Service {
         } finally {
             process = null;
             running = false;
+            starting = false;
             releaseWakeLock();
             stopForeground(true);
             stopSelf();
@@ -174,6 +179,7 @@ public final class LaunchService extends Service {
     }
 
     private void stopSession() {
+        starting = false;
         Process p = process;
         if (p != null) {
             log("stop requested");
@@ -195,6 +201,7 @@ public final class LaunchService extends Service {
 
     private void fail(String message) {
         log("ABORT: " + message);
+        starting = false;
         SessionBus.setState(SessionBus.State.ERROR, message);
         running = false;
         updateNotification("Launch aborted — see session log");
@@ -211,16 +218,14 @@ public final class LaunchService extends Service {
     // ---------------------------------------------------------------- notifications
 
     private void createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager nm = getSystemService(NotificationManager.class);
-            if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
-                NotificationChannel ch = new NotificationChannel(
-                        CHANNEL_ID,
-                        getString(R.string.notif_channel_name),
-                        NotificationManager.IMPORTANCE_LOW);
-                ch.setDescription(getString(R.string.notif_channel_desc));
-                nm.createNotificationChannel(ch);
-            }
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm != null && nm.getNotificationChannel(CHANNEL_ID) == null) {
+            NotificationChannel ch = new NotificationChannel(
+                    CHANNEL_ID,
+                    getString(R.string.notif_channel_name),
+                    NotificationManager.IMPORTANCE_LOW);
+            ch.setDescription(getString(R.string.notif_channel_desc));
+            nm.createNotificationChannel(ch);
         }
     }
 
@@ -229,9 +234,7 @@ public final class LaunchService extends Service {
         PendingIntent pi = PendingIntent.getActivity(
                 this, 0, new Intent(this, SessionActivity.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                ? new Notification.Builder(this, CHANNEL_ID)
-                : new Notification.Builder(this);
+        Notification.Builder b = new Notification.Builder(this, CHANNEL_ID);
         return b.setContentTitle(gameLabel)
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_media_play)
