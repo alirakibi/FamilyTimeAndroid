@@ -38,6 +38,13 @@ public final class RuntimePack {
     private RuntimePack() {
     }
 
+    /** Helper for tests and for "nothing installed" states. */
+    static RuntimePack empty() {
+        RuntimePack p = new RuntimePack();
+        p.missing.addAll(Arrays.asList(REQUIRED));
+        return p;
+    }
+
     public static RuntimePack inspect(Context ctx) {
         RuntimePack p = new RuntimePack();
         String dirPath = ctx.getApplicationInfo().nativeLibraryDir;

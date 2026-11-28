@@ -186,7 +186,7 @@ public final class BuildInspector {
      *  1. an executable that has a sibling "<name>_Data" directory (Unity player layout),
      *  2. otherwise the largest executable that is not an installer/redistributable.
      */
-    private static void chooseExecutable(BuildFacts f) {
+    static void chooseExecutable(BuildFacts f) {
         String best = null;
         long bestScore = Long.MIN_VALUE;
         for (Map.Entry<String, Long> e : f.exes.entrySet()) {
