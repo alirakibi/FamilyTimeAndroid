@@ -1,0 +1,2 @@
+# The upstream upload is a Windows PE launcher stub; keep it byte-exact and out of diffs.
+*.exe binary

@@ -1,0 +1,22 @@
+# Build output
+build/
+.gradle/
+local.properties
+*.iml
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# The emulation binaries are third-party, huge, and licence-encumbered.
+# Never commit them; stage them locally (see docs/RUNTIME_PACK.md).
+runtime-pack/**/*.so
+runtime-pack/**/*.so.*
+runtime-pack/rootfs/
+runtime-pack/*.tar.*
+runtime-pack/*.zip
+
+# Imported game payloads / scratch
+*.apk
+!tools/keep/
+*.log
