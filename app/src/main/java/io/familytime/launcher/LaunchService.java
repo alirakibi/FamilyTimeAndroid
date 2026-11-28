@@ -20,17 +20,47 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Owns the emulated process tree. Runs as a special-use foreground service so HyperOS/Android 16
- * does not freeze or reap the process tree while the game has focus.
+ * Owns the emulated process tree for the selected game. Runs as a special-use foreground service so
+ * the OS does not freeze or reap the tree while the session screen is in the background.
  */
 public final class LaunchService extends Service {
 
-    public static final String EXTRA_LABEL = "label";
+    public static final String ACTION_START = "io.familytime.launcher.START";
+    public static final String ACTION_STOP = "io.familytime.launcher.STOP";
+    public static final String EXTRA_GAME_ID = "game_id";
+
     private static final String CHANNEL_ID = "session";
     private static final int NOTIF_ID = 42;
 
+    private static volatile boolean running;
+
     private volatile Process process;
     private PowerManager.WakeLock wakeLock;
+    private String gameLabel = "game";
+
+    public static boolean isRunning() {
+        return running;
+    }
+
+    public static void start(Context ctx, String gameId) {
+        Intent i = new Intent(ctx, LaunchService.class);
+        i.setAction(ACTION_START);
+        i.putExtra(EXTRA_GAME_ID, gameId);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            ctx.startForegroundService(i);
+        } else {
+            ctx.startService(i);
+        }
+    }
+
+    public static void stop(Context ctx) {
+        Intent i = new Intent(ctx, LaunchService.class);
+        i.setAction(ACTION_STOP);
+        try {
+            ctx.startService(i);
+        } catch (Exception ignored) {
+        }
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -39,35 +69,51 @@ public final class LaunchService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        String action = intent == null ? ACTION_START : intent.getAction();
+        if (ACTION_STOP.equals(action)) {
+            stopSession();
+            return START_NOT_STICKY;
+        }
+
         createChannel();
-        startForeground(NOTIF_ID, notification("Launching Family Time…"));
+        startForeground(NOTIF_ID, notification("Preparing session…"));
         acquireWakeLock();
 
-        String label = intent == null ? null : intent.getStringExtra(EXTRA_LABEL);
-        new Thread(() -> runSession(label), "ft-launch").start();
+        String gameId = intent == null ? null : intent.getStringExtra(EXTRA_GAME_ID);
+        new Thread(() -> runSession(gameId), "ft-launch").start();
         return START_NOT_STICKY;
     }
 
-    private void runSession(String label) {
-        RuntimePack pack = RuntimePack.inspect(this);
-        BuildFacts facts = BuildInspector.inspectDirectory(GameStore.currentGame(this), null);
-        LaunchProfile profile = LaunchProfile.forReport(
-                CompatEngine.evaluate(DeviceProfile.collect(this), facts, pack));
+    // ---------------------------------------------------------------- session
 
-        File game = GameStore.currentGame(this);
+    private void runSession(String gameId) {
+        GameEntry game = gameId == null ? GameLibrary.selected(this) : GameLibrary.find(this, gameId);
         if (game == null) {
-            fail("No game imported. Import the Family Time build first.");
+            game = GameLibrary.selected(this);
+        }
+        if (game == null) {
+            fail("No game selected. Add one from the hub first.");
             return;
         }
+        gameLabel = game.label;
+        SessionBus.reset();
+        SessionBus.setGame(game.label);
+        SessionBus.setState(SessionBus.State.STARTING, "resolving " + game.exeName());
+
+        if (!game.hasExe()) {
+            fail("'" + game.label + "' has no executable. Re-add the folder and pick the .exe.");
+            return;
+        }
+        RuntimePack pack = RuntimePack.inspect(this);
         if (!pack.bundled) {
-            fail("Runtime pack missing (" + String.join(", ", pack.missing) + "). "
-                    + "This APK is shell-only — see docs/RUNTIME_PACK.md.");
+            fail("Runtime pack missing (" + String.join(", ", pack.missing) + "). This APK is the "
+                    + "launcher shell — see docs/RUNTIME_PACK.md.");
             return;
         }
         if (!LaunchProfile.canExecFromAppData(this)) {
             fail("This build targets API " + getApplicationInfo().targetSdkVersion
-                    + ", so Android blocks execve() on the guest binaries in app storage (W^X). "
-                    + "Install the `legacy` flavor (targetSdk 28) to run the emulation layer.");
+                    + ", so Android blocks execve() on guest binaries in app storage (W^X). Install "
+                    + "the `legacy` flavor (targetSdk 28) to run the emulation layer.");
             return;
         }
         File rootfs = new File(GameStore.workRoot(this), "rootfs");
@@ -77,52 +123,89 @@ public final class LaunchService extends Service {
             return;
         }
 
-        List<String> cmd = profile.command(this, pack, facts);
+        LaunchSettings settings = LaunchSettings.load(this, game.id);
+        BuildFacts facts = BuildInspector.inspectDirectory(game.dir(), null);
+        LaunchProfile profile = LaunchProfile.forGame(game.looksLikeUnity, settings);
+        profile.applyFacts(facts, settings);
+
+        List<String> cmd = profile.command(this, pack, game);
         Map<String, String> env = profile.environment(this, pack);
 
-        LogSink.i("run", "label=" + label + " dir=" + game.getAbsolutePath());
-        LogSink.i("run", "argv=" + String.join(" ", cmd));
-        LogSink.i("run", "WINEPREFIX=" + env.get("WINEPREFIX"));
+        log("game: " + game.label + " (" + game.exeRel + ")");
+        log("mode: " + profile.mode + " · unity switches: " + (profile.unityPlayer ? "on" : "off"));
+        log("argv: " + String.join(" ", cmd));
+        log("WINEPREFIX: " + env.get("WINEPREFIX"));
 
         ProcessBuilder pb = new ProcessBuilder(cmd);
-        pb.directory(game);
+        pb.directory(game.dir());
         pb.environment().putAll(env);
         pb.redirectErrorStream(true);
 
         try {
             process = pb.start();
-            LogSink.i("run", "process started");
-            updateNotification("Family Time is running");
+            running = true;
+            SessionBus.setState(SessionBus.State.RUNNING, "pid unknown · " + profile.mode);
+            updateNotification(game.label + " is running");
             try (BufferedReader r = new BufferedReader(
                     new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
                 String line;
                 while ((line = r.readLine()) != null) {
-                    LogSink.write(line);
+                    log(line);
                 }
             }
             int code = process.waitFor();
-            LogSink.i("run", "process exited with " + code);
-            updateNotification(code == 0 ? "Session ended (0)" : "Session ended (" + code + ")");
+            log("process exited with " + code);
+            SessionBus.setState(code == 0 ? SessionBus.State.EXITED : SessionBus.State.ERROR,
+                    "exit code " + code);
+            updateNotification(code == 0 ? "Session ended" : "Session ended (exit " + code + ")");
         } catch (IOException e) {
-            LogSink.i("run", "exec failed: " + e.getMessage());
             fail("Could not start the emulation stack: " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            LogSink.i("run", "interrupted");
+            log("interrupted");
+            SessionBus.setState(SessionBus.State.EXITED, "interrupted");
         } finally {
             process = null;
+            running = false;
             releaseWakeLock();
             stopForeground(true);
             stopSelf();
         }
     }
 
-    private void fail(String message) {
-        LogSink.i("run", "ABORT: " + message);
-        updateNotification("Launch aborted — see log");
+    private void stopSession() {
+        Process p = process;
+        if (p != null) {
+            log("stop requested");
+            p.destroy();
+            try {
+                Thread.sleep(400);
+            } catch (InterruptedException ignored) {
+            }
+            if (p.isAlive()) {
+                p.destroyForcibly();
+            }
+        }
+        SessionBus.setState(SessionBus.State.EXITED, "stopped by user");
+        running = false;
         releaseWakeLock();
         stopForeground(true);
         stopSelf();
+    }
+
+    private void fail(String message) {
+        log("ABORT: " + message);
+        SessionBus.setState(SessionBus.State.ERROR, message);
+        running = false;
+        updateNotification("Launch aborted — see session log");
+        releaseWakeLock();
+        stopForeground(true);
+        stopSelf();
+    }
+
+    private void log(String line) {
+        LogSink.write(line);
+        SessionBus.line(line);
     }
 
     // ---------------------------------------------------------------- notifications
@@ -144,12 +227,12 @@ public final class LaunchService extends Service {
     @SuppressWarnings("deprecation")
     private Notification notification(String text) {
         PendingIntent pi = PendingIntent.getActivity(
-                this, 0, new Intent(this, MainActivity.class),
+                this, 0, new Intent(this, SessionActivity.class),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         Notification.Builder b = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 ? new Notification.Builder(this, CHANNEL_ID)
                 : new Notification.Builder(this);
-        return b.setContentTitle(getString(R.string.app_name))
+        return b.setContentTitle(gameLabel)
                 .setContentText(text)
                 .setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentIntent(pi)
@@ -167,9 +250,9 @@ public final class LaunchService extends Service {
     private void acquireWakeLock() {
         PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
-            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "familytime:session");
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "launcher:session");
             wakeLock.setReferenceCounted(false);
-            wakeLock.acquire(4 * 60 * 60 * 1000L); // safety cap
+            wakeLock.acquire(4 * 60 * 60 * 1000L);
         }
     }
 
