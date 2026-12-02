@@ -86,20 +86,31 @@ python3 tools/inspect_build.py some-build.zip    # exit 0 == recognised Unity la
 
 ## CI
 
-The workflow is versioned at [`ci/android.yml`](../ci/android.yml). It builds both flavors,
-asserts the flavor split (`shell`=35, `legacy`=28) survived, self-tests
-`tools/inspect_build.py` against synthetic payloads, and uploads the APKs.
+The workflow lives at [`.github/workflows/android.yml`](../.github/workflows/android.yml) and is the
+single source of truth; there is no second copy under `ci/`.
 
-It is **not** at `.github/workflows/android.yml` because GitHub rejects any push that creates a file
-under that path unless the credential carries the **Workflows** permission, and the fine-grained
-token used here is scoped to *Contents* only. To activate, in one commit:
+What it does on every push and pull request to `main`:
 
-```bash
-# after adding "Workflows: Read and write" to the token (or using one that has it)
-git mv ci/android.yml .github/workflows/android.yml
-git commit -m "ci: activate the Android build workflow"
-git push
-```
+1. JDK 17 (Temurin) via `actions/setup-java@v4` with the Gradle dependency cache enabled.
+2. `android-actions/setup-android@v3`, then `sdkmanager --install "platforms;android-35"
+   "build-tools;35.0.0"` so the SDK matches `compileSdk = 35` instead of relying on whatever the
+   runner image happens to ship.
+3. `./gradlew test` and `./gradlew lint` (lint is configured with `abortOnError = true`).
+4. `./gradlew assembleDebug`, which builds **both** flavors.
+5. A verification step that fails the job if no APK appears and asserts the flavor split survived
+   (`shell` → `targetSdk 35`, `legacy` → `targetSdk 28`).
+6. `actions/upload-artifact@v4` with
 
-Or create the file in the GitHub web editor and paste its contents — the web UI is not subject to
-the token restriction.
+   ```yaml
+   path: app/build/outputs/apk/*/debug/*.apk
+   if-no-files-found: error
+   ```
+
+   The single `*` in the middle is load-bearing: product flavors put the APKs in
+   `app/build/outputs/apk/<flavor>/debug/`, so a literal `apk/debug/*.apk` matches nothing and the
+   artifact step degrades to a "No files were found" warning.
+
+Note for maintainers: GitHub refuses any push that *creates or updates* a file under
+`.github/workflows/` unless the credential carries the **Workflows** permission. Editing the file in
+the GitHub web editor is not subject to that restriction; a fine-grained token needs
+*Workflows: Read and write* in addition to *Contents: Read and write*.

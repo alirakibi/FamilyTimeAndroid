@@ -119,7 +119,7 @@ Fail loudly, early, and with a cause — and never pretend a session is running 
 |---|---|---|
 | Decision logic | entry-point scoring, verdict matrix, slugify, argv splitting | `./gradlew test` |
 | Resource/manifest health | zero lint errors (i18n/touch audits are disabled on purpose: the UI is programmatic, English-only) | `./gradlew lint` |
-| Packaging | both flavors assemble, `targetSdk` per flavor survives | `./gradlew assembleDebug` + `aapt2 dump badging` in `ci/android.yml` |
+| Packaging | both flavors assemble, `targetSdk` per flavor survives | `./gradlew assembleDebug` + `aapt2 dump badging` in `.github/workflows/android.yml` |
 | Inspector parity | host tool agrees with the on-device inspector | `python3 tools/inspect_build.py <folder>` |
 
 Tests live in `app/src/test` and deliberately touch no framework API, so the whole suite runs on a
