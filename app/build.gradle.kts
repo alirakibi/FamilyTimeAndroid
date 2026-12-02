@@ -114,6 +114,40 @@ val stageRuntimePack = tasks.register<Copy>("stageRuntimePack") {
 
 tasks.named("preBuild") { dependsOn(stageRuntimePack) }
 
+// The module has two product flavors (`shell`, `legacy`), so AGP writes the APKs to
+// <module>/build/outputs/apk/<flavor>/debug/. Some consumers -- including CI configurations
+// written before the flavors existed -- look for the flavor-less path
+// <module>/build/outputs/apk/debug/*.apk and then find nothing. Mirror every flavor's debug
+// APK into that path so both conventions see the APKs; the canonical outputs stay untouched.
+//
+// Deliberately a plain doLast with filesystem copies rather than a Copy task: a Copy task
+// reading AGP's output directory would create an implicit-dependency relationship between
+// two tasks that both own build/outputs/apk, which Gradle 8 rejects as an overlapping-outputs
+// error. The explicit dependsOn below keeps the ordering deterministic without that coupling.
+val collectDebugApks = tasks.register("collectDebugApks") {
+    group = "build"
+    description = "Mirrors every flavor's debug APK into build/outputs/apk/debug/."
+    dependsOn("assembleShellDebug", "assembleLegacyDebug")
+    val apkRoot = layout.buildDirectory.dir("outputs/apk")
+    doLast {
+        val root = apkRoot.get().asFile
+        val dest = root.resolve("debug").apply { mkdirs() }
+        val flavors = root.listFiles { f -> f.isDirectory && f.name != "debug" } ?: return@doLast
+        for (flavor in flavors) {
+            val apks = flavor.resolve("debug").listFiles { f -> f.name.endsWith(".apk") } ?: continue
+            for (apk in apks) {
+                apk.copyTo(dest.resolve(apk.name), overwrite = true)
+                logger.lifecycle("[collect-debug-apks] ${apk.name} -> build/outputs/apk/debug/")
+            }
+        }
+    }
+}
+
+// AGP registers the per-flavor and aggregate assemble tasks late, so match lazily instead of
+// resolving the name during configuration.
+tasks.matching { it.name == "assembleDebug" }.configureEach { finalizedBy(collectDebugApks) }
+
+
 dependencies {
     // JVM-only verification of the launch/decision logic (what to launch, whether it may launch).
     // Deliberately no AndroidX: the app itself ships zero runtime dependencies.

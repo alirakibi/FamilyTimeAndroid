@@ -86,31 +86,44 @@ python3 tools/inspect_build.py some-build.zip    # exit 0 == recognised Unity la
 
 ## CI
 
-The workflow lives at [`.github/workflows/android.yml`](../.github/workflows/android.yml) and is the
-single source of truth; there is no second copy under `ci/`.
+The workflow lives at [`.github/workflows/android.yml`](../.github/workflows/android.yml); there is no
+second copy under `ci/`. It runs on every push and pull request to `main`.
 
-What it does on every push and pull request to `main`:
+**What it does today**
 
-1. JDK 17 (Temurin) via `actions/setup-java@v4` with the Gradle dependency cache enabled.
-2. `android-actions/setup-android@v3`, then `sdkmanager --install "platforms;android-35"
-   "build-tools;35.0.0"` so the SDK matches `compileSdk = 35` instead of relying on whatever the
-   runner image happens to ship.
-3. `./gradlew test` and `./gradlew lint` (lint is configured with `abortOnError = true`).
-4. `./gradlew assembleDebug`, which builds **both** flavors.
-5. A verification step that fails the job if no APK appears and asserts the flavor split survived
-   (`shell` → `targetSdk 35`, `legacy` → `targetSdk 28`).
-6. `actions/upload-artifact@v4` with
+1. `actions/checkout@v4`, then JDK 17 (Temurin) via `actions/setup-java@v4` with the Gradle cache.
+2. `chmod +x gradlew`, then `./gradlew assembleDebug`.
+3. `actions/upload-artifact@v4` with `path: app/build/outputs/apk/debug/*.apk`.
 
-   ```yaml
-   path: app/build/outputs/apk/*/debug/*.apk
-   if-no-files-found: error
-   ```
+**Why the build mirrors its APKs**
 
-   The single `*` in the middle is load-bearing: product flavors put the APKs in
-   `app/build/outputs/apk/<flavor>/debug/`, so a literal `apk/debug/*.apk` matches nothing and the
-   artifact step degrades to a "No files were found" warning.
+The module has two product flavors, so AGP writes the APKs to
+`app/build/outputs/apk/<flavor>/debug/app-<flavor>-debug.apk`. The flavor-less path
+`app/build/outputs/apk/debug/` is where an older workflow convention looks, and a glob that matches
+nothing only *warns* in `upload-artifact@v4` — the job stays green and the artifact is silently
+empty. `collectDebugApks` (in `app/build.gradle.kts`, wired as `finalizedBy` on `assembleDebug`)
+therefore copies every flavor's debug APK into `app/build/outputs/apk/debug/` as well. Both paths
+then contain the same two APKs and the upload cannot come up empty.
 
-Note for maintainers: GitHub refuses any push that *creates or updates* a file under
-`.github/workflows/` unless the credential carries the **Workflows** permission. Editing the file in
-the GitHub web editor is not subject to that restriction; a fine-grained token needs
-*Workflows: Read and write* in addition to *Contents: Read and write*.
+**Preferred workflow (staged, not yet deployed)**
+
+The cleaner variant drops the mirror requirement by using a single glob that matches both flavors:
+
+```yaml
+- name: Upload debug APKs
+  uses: actions/upload-artifact@v4
+  with:
+    name: familytime-debug-apk
+    path: app/build/outputs/apk/*/debug/*.apk
+    if-no-files-found: error
+```
+
+`if-no-files-found: error` turns any future path change into a red build instead of a warning. That
+version also installs the SDK explicitly, runs `test` and `lint` first, and asserts the flavor split
+(`shell` → `targetSdk 35`, `legacy` → `targetSdk 28`).
+
+It is staged on the local branch `ci-workflow-fix` because GitHub refuses any push that creates or
+updates a file under `.github/workflows/` unless the credential carries the **Workflows** permission
+(Read and write). Editing the file in the GitHub web editor is not subject to that restriction, so
+either paste it there, or use a token with *Contents: Read and write* **and** *Workflows: Read and
+write* and push the branch.
